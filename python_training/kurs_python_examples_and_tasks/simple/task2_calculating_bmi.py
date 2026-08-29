@@ -26,6 +26,7 @@ print(round(3.89), round(-2.49), round(4.999,2),
 
 name = input('Здравствуйте! Вы используйте программу Calculating BMI. Введите ваше имя: ')
 print(f"Отлично! Рад встрече, {name}.")
+# age, height, weight = map(int, input("Теперь необходимо ввести через пробел возраст (полных лет), рост (см) и вес (кг): ").split())
 age, height, weight = int(input("Теперь необходимо ввести возраст (полных лет): ")), float(input("рост (см): ")), float(input("и вес (кг): "))
 
 if age < 10 or age > 120:
