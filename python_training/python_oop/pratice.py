@@ -110,6 +110,13 @@ class TicketOffice:
         if not found:
             print("Нет билетов стоимостью меньше 300 руб.")
 
+    """
+    # Более универсальная реализация
+
+    def filter_tickets(self, max_cost: float = 300) -> list[BaseTicket]:
+        return [ticket for ticket in self.__tickets if ticket.cost < max_cost]
+    """
+
 class InputTicket:
     """Ввод билетов с клавиатуры."""
 
