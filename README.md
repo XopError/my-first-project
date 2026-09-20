@@ -1,1 +1,1 @@
-My first attempt at being professional programmer.
+My first attempt at being professional developer.
