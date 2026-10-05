@@ -127,7 +127,7 @@ class PositiveIntValidator(IValidator):
         if value <= 0:
             raise ValueError("Значение должно быть положительным целым числом.")
 
-class DurationValidator(IValidator):
+class DurationValidator(IValidator): # надо ли отделять ALLOWED от логики валидации?
     """Проверяет допустимость срока действия билета."""
 
     ALLOWED = {
@@ -254,9 +254,7 @@ class CostFilter(ITicketFilter):
     def select(self, tickets: List[ITicket]) -> List[ITicket]:
         return [t for t in tickets if t.get_cost() < self.__max_cost]
 
-# Построение билетов
-
-# ==================== Построители билетов ====================
+# Построители билетов
 
 class BaseTicketBuilder(ITicketBuilder, ABC):
     """Общая вспомогательная логика построителей: чтение с валидацией."""
