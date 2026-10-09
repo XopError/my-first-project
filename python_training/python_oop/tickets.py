@@ -127,7 +127,7 @@ class PositiveIntValidator(IValidator):
         if value <= 0:
             raise ValueError("Значение должно быть положительным целым числом.")
 
-class DurationValidator(IValidator): # надо ли отделять ALLOWED от логики валидации?
+class DurationValidator(IValidator):
     """Проверяет допустимость срока действия билета."""
 
     ALLOWED = {
