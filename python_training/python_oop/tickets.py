@@ -1,90 +1,198 @@
-# Проект симуляции покупки билета с использованием ООП и лучших практик
+# A project to simulate ticket purchase using OOP and best practices
 
-# Вариант 7
+# Option 7
 
 from abc import ABC, abstractmethod
 from typing import List
 
-# Интерфейсы ввода / вывода
+# Input / Output interfaces
 
 class IStringReader(ABC):
+    """Narrow string reading interface."""
+
     @abstractmethod
-    def read(self, prompt: str) -> str: ...
+    def read(self, prompt: str) -> str:
+        """Read a line of text from the input source.
+
+        :param prompt: Text shown to the user before reading.
+        :return: The entered string.
+        :note: Implementations may return the string without the trailing newline.
+        """
+        ...
 
 class IIntReader(ABC):
+    """Narrow integer reading interface."""
+
     @abstractmethod
-    def read(self, prompt: str) -> int: ...
+    def read(self, prompt: str) -> int:
+        """Read an integer from the input source.
+
+        :param prompt: Text shown to the user before reading.
+        :return: The parsed integer.
+        :raises ValueError: If the input cannot be parsed as an integer.
+        :note: Implementations may retry on invalid input instead of raising.
+        """
+        ...
 
 class IFloatReader(ABC):
+    """Narrow float reading interface."""
+
     @abstractmethod
-    def read(self, prompt: str) -> float: ...
+    def read(self, prompt: str) -> float:
+        """Read a float from the input source.
+
+        :param prompt: Text shown to the user before reading.
+        :return: The parsed float.
+        :raises ValueError: If the input cannot be parsed as a float.
+        :note: Implementations may retry on invalid input instead of raising.
+        """
+        ...
 
 class IWriter(ABC):
-    """Узкий интерфейс вывода."""
+    """Narrow writing interface."""
+
     @abstractmethod
-    def write_line(self, message: str) -> None: ...
+    def write_line(self, message: str) -> None:
+        """Write a single line of text.
+
+        :param message: Text to write.
+        :return: None.
+        """
+        ...
 
 class IValidator(ABC):
-    """Узкий интерфейс валидатора одного значения."""
+    """Narrow validating interface for one value."""
 
     @abstractmethod
-    def validate(self, value: object) -> None: ...
+    def validate(self, value: object) -> None:
+        """Validate a value and raise if it is not acceptable.
 
-# Интерфейсы билетов
+        :param value: The value to validate.
+        :return: None.
+        :raises ValueError: If the value does not satisfy the contract.
+        """
+        ...
+
+# Ticket interfaces
 
 class ITicketVisitor(ABC):
-    """Посетитель, который умеет выдавать текстовое представление билета."""
+    """Visitor producing a textual representation of a ticket."""
 
     @abstractmethod
-    def visit_rides(self, ticket: "RidesTicket") -> str: ...
+    def visit_rides(self, ticket: "RidesTicket") -> str:
+        """Return a text representation of a rides ticket.
+
+        :param ticket: The rides ticket to format.
+        :return: Formatted text.
+        """
+        ...
 
     @abstractmethod
-    def visit_unlimited(self, ticket: "UnlimitedTicket") -> str: ...
+    def visit_unlimited(self, ticket: "UnlimitedTicket") -> str:
+        """Return a text representation of an unlimited ticket.
+
+        :param ticket: The unlimited ticket to format.
+        :return: Formatted text.
+        """
+        ...
 
 class ICostSource(ABC):
-    """Узкий интерфейс: только стоимость."""
+    """Narrow interface exposing only the cost."""
 
     @abstractmethod
-    def get_cost(self) -> float: ...
+    def get_cost(self) -> float:
+        """Return the cost.
+
+        :return: The cost as a float.
+        """
+        ...
 
 class ITicket(ICostSource):
-    """Узкий интерфейс билета: стоимость + возможность принять визитёра."""
+    """Narrow ticket interface: cost plus visitor acceptance."""
 
     @abstractmethod
-    def accept(self, visitor: ITicketVisitor) -> str: ...
+    def accept(self, visitor: ITicketVisitor) -> str:
+        """Let a visitor produce a textual representation of this ticket.
+
+        :param visitor: The visitor to dispatch to.
+        :return: The formatted text.
+        """
+        ...
 
 class ITicketReceiver(ABC):
-    """Узкий интерфейс: приём билетов."""
+    """Narrow interface for accepting tickets."""
 
     @abstractmethod
-    def add_ticket(self, ticket: ITicket) -> None: ...
+    def add_ticket(self, ticket: ITicket) -> None:
+        """Add a ticket to the receiver.
+
+        :param ticket: The ticket to add.
+        :return: None.
+        :raises TypeError: If the value is not an ITicket.
+        """
+        ...
 
 class ITicketProvider(ABC):
-    """Узкий интерфейс: выдача билетов."""
+    """Narrow interface for exposing tickets."""
 
     @abstractmethod
-    def get_tickets(self) -> List[ITicket]: ...
+    def get_tickets(self) -> List[ITicket]:
+        """Return all stored tickets.
+
+        :return: A list of tickets.
+        :note: The returned list should be independent from internal storage.
+        """
+        ...
 
 class ITicketFilter(ABC):
-    """Узкий интерфейс: фильтрация билетов."""
+    """Narrow interface for filtering tickets."""
 
     @abstractmethod
-    def select(self, tickets: List[ITicket]) -> List[ITicket]: ...
+    def select(self, tickets: List[ITicket]) -> List[ITicket]:
+        """Return a filtered sub-list of tickets.
+
+        :param tickets: Input list.
+        :return: A new list with selected tickets.
+        """
+        ...
 
 class ITicketBuilder(ABC):
-    """Интерфейс пошагового создания билета."""
+    """Interface for step-by-step ticket construction."""
 
     @abstractmethod
-    def build(self) -> ITicket: ...
+    def build(self) -> ITicket:
+        """Build and return a ticket.
 
-# Читатели и Писатели
+        :return: A ready-to-use ticket.
+        :raises ValueError: On invalid user input.
+        :raises TypeError: On wrong value types.
+        """
+        ...
+
+# Readers and Writer
 
 class ConsoleStringReader(IStringReader):
+    """Reads a string from the console."""
+
     def read(self, prompt: str) -> str:
+        """Read a stripped line from stdin.
+
+        :param prompt: Prompt shown to the user.
+        :return: The stripped input.
+        :note: Whitespace on both ends is removed.
+        """
         return input(prompt).strip()
 
 class ConsoleIntReader(IIntReader):
+    """Reads an integer from the console with retry on invalid input."""
+
     def read(self, prompt: str) -> int:
+        """Read an integer, repeating the prompt until valid.
+
+        :param prompt: Prompt shown to the user.
+        :return: The parsed integer.
+        :note: Never raises on invalid input; the user is asked again.
+        """
         while True:
             raw = input(prompt).strip()
             try:
@@ -93,7 +201,15 @@ class ConsoleIntReader(IIntReader):
                 print("Ошибка: введите целое число.")
 
 class ConsoleFloatReader(IFloatReader):
+    """Reads a float from the console with retry on invalid input."""
+
     def read(self, prompt: str) -> float:
+        """Read a float, repeating the prompt until valid.
+
+        :param prompt: Prompt shown to the user.
+        :return: The parsed float.
+        :note: Never raises on invalid input; the user is asked again.
+        """
         while True:
             raw = input(prompt).strip()
             try:
@@ -102,33 +218,52 @@ class ConsoleFloatReader(IFloatReader):
                 print("Ошибка: введите вещественное число.")
 
 class ConsoleWriter(IWriter):
-    """Вывод сообщений в консоль."""
+    """Writes messages to the console."""
 
     def write_line(self, message: str) -> None:
+        """Print a single line to stdout.
+
+        :param message: Text to print.
+        :return: None.
+        """
         print(message)
 
-# Валидаторы
+# Validators
 
 class PositiveFloatValidator(IValidator):
-    """Проверяет, что значение — положительное вещественное число."""
+    """Validates that a value is a positive float."""
 
     def validate(self, value: object) -> None:
+        """Ensure the value is a strictly positive number.
+
+        :param value: Value to validate.
+        :return: None.
+        :raises ValueError: If the value is not a number or is not positive.
+        :note: Booleans are rejected even though they are ints in Python.
+        """
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ValueError("Значение должно быть вещественным числом.")
         if value <= 0:
             raise ValueError("Значение должно быть положительным вещественным числом.")
 
 class PositiveIntValidator(IValidator):
-    """Проверяет, что значение — положительное целое целое."""
+    """Validates that a value is a positive integer."""
 
     def validate(self, value: object) -> None:
+        """Ensure the value is a strictly positive integer.
+
+        :param value: Value to validate.
+        :return: None.
+        :raises ValueError: If the value is not an int or is not positive.
+        :note: Booleans are rejected.
+        """
         if isinstance(value, bool) or not isinstance(value, int):
             raise ValueError("Значение должно быть целым числом.")
         if value <= 0:
             raise ValueError("Значение должно быть положительным целым числом.")
 
 class DurationValidator(IValidator):
-    """Проверяет допустимость срока действия билета."""
+    """Validates the allowed duration strings of unlimited tickets."""
 
     ALLOWED = {
         "1 день", "5 дней", "10 дней", "15 дней",
@@ -136,6 +271,13 @@ class DurationValidator(IValidator):
     }
 
     def validate(self, value: object) -> None:
+        """Ensure the value is one of the allowed durations.
+
+        :param value: Value to validate.
+        :return: None.
+        :raises ValueError: If the value is not a string or not in ALLOWED.
+        :note: Comparison is case-insensitive and ignores surrounding spaces.
+        """
         if not isinstance(value, str):
             raise ValueError("Срок действия должен быть строкой.")
         normalized = value.strip().lower()
@@ -143,24 +285,39 @@ class DurationValidator(IValidator):
             allowed = ", ".join(sorted(self.ALLOWED))
             raise ValueError(f"Недопустимый срок действия. Допустимо: {allowed}")
 
-# Билеты
+# Tickets
 
 class BaseTicket(ITicket, ABC):
-    """Общая часть билета: только стоимость."""
+    """Common part of a ticket: only cost."""
 
     def __init__(self, cost: float, cost_validator: IValidator) -> None:
+        """Store the cost after validation.
+
+        :param cost: Ticket cost.
+        :param cost_validator: Validator applied to the cost.
+        :return: None.
+        :raises ValueError: If the cost is not accepted by the validator.
+        """
         cost_validator.validate(cost)
         self.__cost = float(cost)
 
     def get_cost(self) -> float:
+        """Return the ticket cost.
+
+        :return: Cost as a float.
+        """
         return self.__cost
 
     @property
     def cost(self) -> float:
+        """Return the ticket cost as a read-only property.
+
+        :return: Cost as a float.
+        """
         return self.__cost
 
 class RidesTicket(BaseTicket):
-    """Билет на фиксированное количество поездок."""
+    """Ticket with a fixed number of rides."""
 
     def __init__(
         self,
@@ -169,19 +326,37 @@ class RidesTicket(BaseTicket):
         cost_validator: IValidator,
         rides_validator: IValidator,
     ) -> None:
+        """Create a rides ticket.
+
+        :param cost: Ticket cost.
+        :param rides: Number of rides.
+        :param cost_validator: Validator applied to the cost.
+        :param rides_validator: Validator applied to the number of rides.
+        :return: None.
+        :raises ValueError: If either value is rejected by its validator.
+        """
         super().__init__(cost, cost_validator)
         rides_validator.validate(rides)
         self.__rides = rides
 
     @property
     def rides(self) -> int:
+        """Return the number of rides.
+
+        :return: Number of rides.
+        """
         return self.__rides
 
     def accept(self, visitor: ITicketVisitor) -> str:
+        """Dispatch to the rides-specific visitor method.
+
+        :param visitor: The visitor.
+        :return: Formatted text.
+        """
         return visitor.visit_rides(self)
 
 class UnlimitedTicket(BaseTicket):
-    """Билет с безлимитным количеством поездок на ограниченный срок."""
+    """Ticket with unlimited rides limited by a duration."""
 
     def __init__(
         self,
@@ -190,26 +365,55 @@ class UnlimitedTicket(BaseTicket):
         cost_validator: IValidator,
         duration_validator: IValidator,
     ) -> None:
+        """Create an unlimited ticket.
+
+        :param cost: Ticket cost.
+        :param duration: Duration string, e.g. "1 день".
+        :param cost_validator: Validator applied to the cost.
+        :param duration_validator: Validator applied to the duration.
+        :return: None.
+        :raises ValueError: If either value is rejected by its validator.
+        :note: The duration is stored lower-cased and stripped.
+        """
         super().__init__(cost, cost_validator)
         duration_validator.validate(duration)
         self.__duration = duration.strip().lower()
 
     @property
     def duration(self) -> str:
+        """Return the normalized duration string.
+
+        :return: Normalized duration.
+        """
         return self.__duration
 
     def accept(self, visitor: ITicketVisitor) -> str:
+        """Dispatch to the unlimited-specific visitor method.
+
+        :param visitor: The visitor.
+        :return: Formatted text.
+        """
         return visitor.visit_unlimited(self)
 
-# Визитёры (информация о билете)
+# Visitors
 
 class TextTicketFormatter(ITicketVisitor):
-    """Стандартное текстовое представление."""
+    """Default text representation of tickets."""
 
     def visit_rides(self, ticket: RidesTicket) -> str:
+        """Format a rides ticket as full text.
+
+        :param ticket: The rides ticket.
+        :return: Formatted string.
+        """
         return f"Билет на {ticket.rides} поездок, стоимость: {ticket.cost:.2f} руб."
 
     def visit_unlimited(self, ticket: UnlimitedTicket) -> str:
+        """Format an unlimited ticket as full text.
+
+        :param ticket: The unlimited ticket.
+        :return: Formatted string.
+        """
         return (
             f"Билет на неограниченное количество поездок, "
             f"срок действия: {ticket.duration}; "
@@ -217,52 +421,104 @@ class TextTicketFormatter(ITicketVisitor):
         )
 
 class ShortTicketFormatter(ITicketVisitor):
-    """Альтернативное короткое представление."""
+    """Short text representation of tickets."""
 
     def visit_rides(self, ticket: RidesTicket) -> str:
+        """Format a rides ticket briefly.
+
+        :param ticket: The rides ticket.
+        :return: Short formatted string.
+        """
         return f"[{ticket.rides} поездок] {ticket.cost:.2f} руб."
 
     def visit_unlimited(self, ticket: UnlimitedTicket) -> str:
+        """Format an unlimited ticket briefly.
+
+        :param ticket: The unlimited ticket.
+        :return: Short formatted string.
+        """
         return f"[{ticket.duration}] {ticket.cost:.2f} руб."
 
-# Хранилище и фильтр
+# Storage and Filter
 
 class TicketStorage(ITicketReceiver, ITicketProvider):
-    """Хранилище билетов (одно поле - один список)."""
+    """In-memory storage of tickets."""
 
     def __init__(self) -> None:
+        """Initialize an empty storage.
+
+        :return: None.
+        """
         self.__tickets: List[ITicket] = []
 
     def add_ticket(self, ticket: ITicket) -> None:
+        """Append a ticket to the storage.
+
+        :param ticket: The ticket to add.
+        :return: None.
+        :raises TypeError: If the argument is not an ITicket.
+        """
         if not isinstance(ticket, ITicket):
             raise TypeError("Можно добавлять только объекты ITicket.")
         self.__tickets.append(ticket)
 
     def get_tickets(self) -> List[ITicket]:
+        """Return a shallow copy of the stored tickets.
+
+        :return: A new list of tickets.
+        """
         return list(self.__tickets)
 
 class CostFilter(ITicketFilter):
-    """Фильтр билетов по максимальной стоимости."""
+    """Keeps tickets cheaper than a given limit."""
 
     def __init__(self, max_cost: float) -> None:
+        """Store the upper bound.
+
+        :param max_cost: Exclusive maximum cost.
+        :return: None.
+        """
         self.__max_cost = max_cost
 
     @property
     def max_cost(self) -> float:
+        """Return the configured upper bound.
+
+        :return: The upper bound.
+        """
         return self.__max_cost
 
     def select(self, tickets: List[ITicket]) -> List[ITicket]:
+        """Return tickets with cost strictly less than the limit.
+
+        :param tickets: Input list.
+        :return: A new list with matching tickets.
+        :note: The comparison is strict (<).
+        """
         return [t for t in tickets if t.get_cost() < self.__max_cost]
 
-# Построители билетов
+# Ticket builders
 
 class BaseTicketBuilder(ITicketBuilder, ABC):
-    """Общая вспомогательная логика построителей: чтение с валидацией."""
+    """Shared logic for interactive ticket builders."""
 
     def __init__(self, writer: IWriter) -> None:
+        """Store the writer used for error messages.
+
+        :param writer: Output sink for error messages.
+        :return: None.
+        """
         self._writer = writer
 
     def _read_float(self, reader: IFloatReader, prompt: str, validator: IValidator) -> float:
+        """Read a float and validate it, retrying on failure.
+
+        :param reader: Reader to pull the value from.
+        :param prompt: Prompt passed to the reader.
+        :param validator: Validator to apply.
+        :return: A validated float.
+        :note: On ValueError the error is printed and the user is asked again.
+        """
         while True:
             try:
                 value = reader.read(prompt)
@@ -272,6 +528,14 @@ class BaseTicketBuilder(ITicketBuilder, ABC):
                 self._writer.write_line(f"Ошибка: {error}")
 
     def _read_int(self, reader: IIntReader, prompt: str, validator: IValidator) -> int:
+        """Read an int and validate it, retrying on failure.
+
+        :param reader: Reader to pull the value from.
+        :param prompt: Prompt passed to the reader.
+        :param validator: Validator to apply.
+        :return: A validated int.
+        :note: On ValueError the error is printed and the user is asked again.
+        """
         while True:
             try:
                 value = reader.read(prompt)
@@ -281,6 +545,14 @@ class BaseTicketBuilder(ITicketBuilder, ABC):
                 self._writer.write_line(f"Ошибка: {error}")
 
     def _read_str(self, reader: IStringReader, prompt: str, validator: IValidator) -> str:
+        """Read a string and validate it, retrying on failure.
+
+        :param reader: Reader to pull the value from.
+        :param prompt: Prompt passed to the reader.
+        :param validator: Validator to apply.
+        :return: A validated string.
+        :note: On ValueError the error is printed and the user is asked again.
+        """
         while True:
             try:
                 value = reader.read(prompt)
@@ -290,7 +562,7 @@ class BaseTicketBuilder(ITicketBuilder, ABC):
                 self._writer.write_line(f"Ошибка: {error}")
 
 class RidesTicketBuilder(BaseTicketBuilder):
-    """Интерактивное создание RidesTicket."""
+    """Interactively builds RidesTicket."""
 
     def __init__(
         self,
@@ -300,6 +572,15 @@ class RidesTicketBuilder(BaseTicketBuilder):
         cost_validator: IValidator,
         rides_validator: IValidator,
     ) -> None:
+        """Store the dependencies.
+
+        :param float_reader: Reader used for the cost.
+        :param int_reader: Reader used for the ride count.
+        :param writer: Sink for error messages.
+        :param cost_validator: Validator for the cost.
+        :param rides_validator: Validator for the ride count.
+        :return: None.
+        """
         super().__init__(writer)
         self.__float_reader = float_reader
         self.__int_reader = int_reader
@@ -307,6 +588,12 @@ class RidesTicketBuilder(BaseTicketBuilder):
         self.__rides_validator = rides_validator
 
     def build(self) -> ITicket:
+        """Interactively build a rides ticket.
+
+        :return: A new RidesTicket.
+        :raises ValueError: If validators keep rejecting user input (not expected
+            because the helper methods retry).
+        """
         cost = self._read_float(
             self.__float_reader, "Введите стоимость билета: ", self.__cost_validator
         )
@@ -316,7 +603,7 @@ class RidesTicketBuilder(BaseTicketBuilder):
         return RidesTicket(cost, rides, self.__cost_validator, self.__rides_validator)
 
 class UnlimitedTicketBuilder(BaseTicketBuilder):
-    """Интерактивное создание UnlimitedTicket."""
+    """Interactively builds UnlimitedTicket."""
 
     def __init__(
         self,
@@ -326,6 +613,15 @@ class UnlimitedTicketBuilder(BaseTicketBuilder):
         cost_validator: IValidator,
         duration_validator: IValidator,
     ) -> None:
+        """Store the dependencies.
+
+        :param float_reader: Reader used for the cost.
+        :param string_reader: Reader used for the duration.
+        :param writer: Sink for error messages.
+        :param cost_validator: Validator for the cost.
+        :param duration_validator: Validator for the duration.
+        :return: None.
+        """
         super().__init__(writer)
         self.__float_reader = float_reader
         self.__string_reader = string_reader
@@ -333,6 +629,12 @@ class UnlimitedTicketBuilder(BaseTicketBuilder):
         self.__duration_validator = duration_validator
 
     def build(self) -> ITicket:
+        """Interactively build an unlimited ticket.
+
+        :return: A new UnlimitedTicket.
+        :raises ValueError: If validators keep rejecting user input (not expected
+            because the helper methods retry).
+        """
         cost = self._read_float(
             self.__float_reader, "Введите стоимость билета: ", self.__cost_validator
         )
@@ -345,19 +647,35 @@ class UnlimitedTicketBuilder(BaseTicketBuilder):
             cost, duration, self.__cost_validator, self.__duration_validator
         )
 
-# Компоненты меню
+# Menu elements
 
 class IMenuPrinter(ABC):
+    """Interface for printing the menu."""
+
     @abstractmethod
-    def print_menu(self) -> None: ...
+    def print_menu(self) -> None:
+        """Print the menu.
+
+        :return: None.
+        """
+        ...
 
 class MenuPrinter(IMenuPrinter):
-    """Печатает меню."""
+    """Prints the menu to an IWriter."""
 
     def __init__(self, writer: IWriter) -> None:
+        """Store the writer.
+
+        :param writer: Sink for menu lines.
+        :return: None.
+        """
         self.__writer = writer
 
     def print_menu(self) -> None:
+        """Print the menu lines through the writer.
+
+        :return: None.
+        """
         self.__writer.write_line("")
         self.__writer.write_line("Тип билета:")
         self.__writer.write_line("1 - на фиксированное количество поездок")
@@ -365,17 +683,38 @@ class MenuPrinter(IMenuPrinter):
         self.__writer.write_line("-1 - завершить ввод")
 
 class ITicketAdder(ABC):
+    """Interface for adding a ticket via a builder."""
+
     @abstractmethod
-    def add(self, builder: ITicketBuilder) -> None: ...
+    def add(self, builder: ITicketBuilder) -> None:
+        """Build a ticket and add it to the receiver.
+
+        :param builder: Builder used to construct the ticket.
+        :return: None.
+        """
+        ...
 
 class TicketAdder(ITicketAdder):
-    """Строит билет через builder и кладёт его в хранилище."""
+    """Builds a ticket and stores it, reporting errors."""
 
     def __init__(self, receiver: ITicketReceiver, writer: IWriter) -> None:
+        """Store the dependencies.
+
+        :param receiver: Ticket sink.
+        :param writer: Sink for success and error messages.
+        :return: None.
+        """
         self.__receiver = receiver
         self.__writer = writer
 
     def add(self, builder: ITicketBuilder) -> None:
+        """Build and store a ticket.
+
+        :param builder: Builder to obtain the ticket from.
+        :return: None.
+        :note: ValueError and TypeError raised by the builder are caught and
+            reported through the writer.
+        """
         try:
             ticket = builder.build()
             self.__receiver.add_ticket(ticket)
@@ -384,11 +723,18 @@ class TicketAdder(ITicketAdder):
             self.__writer.write_line(f"Ошибка: {error}")
 
 class ITicketShower(ABC):
+    """Interface for showing filtered tickets."""
+
     @abstractmethod
-    def show(self) -> None: ...
+    def show(self) -> None:
+        """Display the tickets.
+
+        :return: None.
+        """
+        ...
 
 class TicketShower(ITicketShower):
-    """Фильтрует и печатает билеты, используя переданный визитёр."""
+    """Filters and prints tickets using a visitor."""
 
     def __init__(
         self,
@@ -397,12 +743,25 @@ class TicketShower(ITicketShower):
         visitor: ITicketVisitor,
         writer: IWriter,
     ) -> None:
+        """Store the dependencies.
+
+        :param provider: Source of tickets.
+        :param ticket_filter: Filter applied to the tickets.
+        :param visitor: Visitor used to format each ticket.
+        :param writer: Sink for output.
+        :return: None.
+        """
         self.__provider = provider
         self.__filter = ticket_filter
         self.__visitor = visitor
         self.__writer = writer
 
     def show(self) -> None:
+        """Print the filtered tickets.
+
+        :return: None.
+        :note: If nothing matches, a placeholder message is printed instead.
+        """
         self.__writer.write_line("")
         self.__writer.write_line("Билеты стоимостью меньше 300 руб.:")
         tickets = self.__filter.select(self.__provider.get_tickets())
@@ -412,10 +771,10 @@ class TicketShower(ITicketShower):
         for ticket in tickets:
             self.__writer.write_line(ticket.accept(self.__visitor))
 
-# Меню (только оркестрация)
+# Menu (only orchestration)
 
 class TicketMenu:
-    """Связывает компоненты: печать, чтение, добавление, показ."""
+    """Orchestrates menu printing, input, adding and showing."""
 
     def __init__(
         self,
@@ -427,6 +786,17 @@ class TicketMenu:
         rides_builder: ITicketBuilder,
         unlimited_builder: ITicketBuilder,
     ) -> None:
+        """Store the dependencies.
+
+        :param choice_reader: Reader used to get the user's menu choice.
+        :param writer: Sink for status messages.
+        :param printer: Prints the menu.
+        :param adder: Adds tickets built by a given builder.
+        :param shower: Shows the filtered tickets at the end.
+        :param rides_builder: Builder for rides tickets.
+        :param unlimited_builder: Builder for unlimited tickets.
+        :return: None.
+        """
         self.__choice_reader = choice_reader
         self.__writer = writer
         self.__printer = printer
@@ -436,10 +806,19 @@ class TicketMenu:
         self.__unlimited_builder = unlimited_builder
 
     def run(self) -> None:
+        """Run the input loop and then show the filtered tickets.
+
+        :return: None.
+        """
         self.__input_loop()
         self.__shower.show()
 
     def __input_loop(self) -> None:
+        """Run the input loop until the user enters '-1'.
+
+        :return: None.
+        :note: Any unrecognized choice prints an error and asks again.
+        """
         while True:
             self.__printer.print_menu()
             choice = self.__choice_reader.read("Ваш выбор: ")
@@ -454,12 +833,16 @@ class TicketMenu:
             else:
                 self.__writer.write_line("Неверный тип билета.")
 
-# Композиционный корень
+# Compositional root
 
-class Task: # для этого класса интерфейс не нужен
-    """Точка входа: собирает все зависимости и запускает меню."""
+class Task:
+    """Compositional root: builds dependencies and runs the menu."""
 
     def __init__(self) -> None:
+        """Wire up all components.
+
+        :return: None.
+        """
         writer: IWriter = ConsoleWriter()
         string_reader: IStringReader = ConsoleStringReader()
         int_reader: IIntReader = ConsoleIntReader()
@@ -490,6 +873,10 @@ class Task: # для этого класса интерфейс не нужен
         )
 
     def run(self) -> None:
+        """Run the menu.
+
+        :return: None.
+        """
         self.__menu.run()
 
 if __name__ == "__main__":
