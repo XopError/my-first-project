@@ -3,7 +3,9 @@
 # Option 7
 
 from abc import ABC, abstractmethod
-from typing import List
+from typing import List, Optional, Dict, Any
+import copy
+import json
 
 # Input / Output interfaces
 
@@ -108,7 +110,7 @@ class ICostSource(ABC):
         ...
 
 class ITicket(ICostSource):
-    """Narrow ticket interface: cost plus visitor acceptance."""
+    """Narrow ticket interface: cost plus visitor acceptance and cloning."""
 
     @abstractmethod
     def accept(self, visitor: ITicketVisitor) -> str:
@@ -116,6 +118,15 @@ class ITicket(ICostSource):
 
         :param visitor: The visitor to dispatch to.
         :return: The formatted text.
+        """
+        ...
+
+    @abstractmethod
+    def clone(self) -> "ITicket":
+        """Prototype: return a copy of the ticket.
+
+        Pattern: Prototype. Allows creating a new ticket based on an existing
+        one without knowing its concrete class.
         """
         ...
 
@@ -167,6 +178,23 @@ class ITicketBuilder(ABC):
         :raises ValueError: On invalid user input.
         :raises TypeError: On wrong value types.
         """
+        ...
+
+class ITicketFactory(ABC):
+    """Abstract Factory for creating a family of tickets.
+
+    Pattern: Abstract Factory. New ticket types are added by extending this
+    interface and the concrete factory, without changing menu code.
+    """
+
+    @abstractmethod
+    def create_rides_ticket(self, cost: float, rides: int) -> ITicket:
+        """Create a ticket with a fixed number of rides."""
+        ...
+
+    @abstractmethod
+    def create_unlimited_ticket(self, cost: float, duration: str) -> ITicket:
+        """Create an unlimited ticket with a duration."""
         ...
 
 # Readers and Writer
@@ -285,10 +313,10 @@ class DurationValidator(IValidator):
             allowed = ", ".join(sorted(self.ALLOWED))
             raise ValueError(f"Недопустимый срок действия. Допустимо: {allowed}")
 
-# Tickets
+# Tickets and Factory
 
 class BaseTicket(ITicket, ABC):
-    """Common part of a ticket: only cost."""
+    """Common part of a ticket: cost and cloning."""
 
     def __init__(self, cost: float, cost_validator: IValidator) -> None:
         """Store the cost after validation.
@@ -315,6 +343,13 @@ class BaseTicket(ITicket, ABC):
         :return: Cost as a float.
         """
         return self.__cost
+
+    def clone(self) -> "ITicket":
+        """Prototype: return a deep copy of this ticket.
+
+        Pattern: Prototype. The copied object is independent from the original.
+        """
+        return copy.deepcopy(self)
 
 class RidesTicket(BaseTicket):
     """Ticket with a fixed number of rides."""
@@ -395,6 +430,28 @@ class UnlimitedTicket(BaseTicket):
         """
         return visitor.visit_unlimited(self)
 
+class ValidatedTicketFactory(ITicketFactory):
+    """Concrete Abstract Factory creating validated tickets.
+
+    Pattern: Abstract Factory. Encapsulates creation of the two ticket types.
+    """
+
+    def __init__(
+        self,
+        cost_validator: IValidator,
+        rides_validator: IValidator,
+        duration_validator: IValidator,
+    ) -> None:
+        self.__cost_validator = cost_validator
+        self.__rides_validator = rides_validator
+        self.__duration_validator = duration_validator
+
+    def create_rides_ticket(self, cost: float, rides: int) -> ITicket:
+        return RidesTicket(cost, rides, self.__cost_validator, self.__rides_validator)
+
+    def create_unlimited_ticket(self, cost: float, duration: str) -> ITicket:
+        return UnlimitedTicket(cost, duration, self.__cost_validator, self.__duration_validator)
+
 # Visitors
 
 class TextTicketFormatter(ITicketVisitor):
@@ -439,7 +496,7 @@ class ShortTicketFormatter(ITicketVisitor):
         """
         return f"[{ticket.duration}] {ticket.cost:.2f} руб."
 
-# Storage and Filter
+# Storages and Filter
 
 class TicketStorage(ITicketReceiver, ITicketProvider):
     """In-memory storage of tickets."""
@@ -496,6 +553,137 @@ class CostFilter(ITicketFilter):
         :note: The comparison is strict (<).
         """
         return [t for t in tickets if t.get_cost() < self.__max_cost]
+
+class JsonTicketStorage(TicketStorage):
+    """JSON storage with lazy file initialization.
+
+    Pattern: Lazy initialization. The file is opened only on the first read or
+    write operation and stays open until close() is called explicitly.
+    """
+
+    def __init__(
+        self,
+        path: str,
+        factory: ITicketFactory,
+        create_new: bool = False,
+    ) -> None:
+        super().__init__()
+        self.__path = path
+        self.__factory = factory
+        self.__create_new = create_new
+        self.__file: Optional[Any] = None
+        self.__loaded = False
+        self.__tickets: List[ITicket] = []
+
+    def _ensure_open(self) -> None:
+        if self.__file is not None: return
+        mode = "w+" if self.__create_new else "r+"
+        try:
+            self.__file = open(self.__path, mode, encoding="utf-8")
+        except FileNotFoundError:
+            self.__file = open(self.__path, "w+", encoding="utf-8")
+        self.__create_new = False
+
+    def _ensure_loaded(self) -> None:
+        self._ensure_open()
+        if self.__loaded: return
+        assert self.__file is not None
+        self.__file.seek(0)
+        raw = self.__file.read().strip()
+        if raw:
+            data = json.loads(raw)
+            self.__tickets = [self.__from_dict(item) for item in data]
+        else: self.__tickets = []
+        self.__loaded = True
+
+    def add_ticket(self, ticket: ITicket) -> None:
+        if not isinstance(ticket, ITicket):
+            raise TypeError("Можно добавлять только объекты ITicket.")
+        self._ensure_loaded()
+        self.__tickets.append(ticket)
+        self.__save()
+
+    def get_tickets(self) -> List[ITicket]:
+        self._ensure_loaded()
+        return list(self.__tickets)
+
+    def __save(self) -> None:
+        self._ensure_open()
+        assert self.__file is not None
+        self.__file.seek(0)
+        self.__file.truncate()
+        json.dump(
+            [self.__to_dict(ticket) for ticket in self.__tickets],
+            self.__file,
+            ensure_ascii=False,
+            indent=2,
+        )
+        self.__file.flush()
+
+    def __to_dict(self, ticket: ITicket) -> Dict[str, Any]:
+        if isinstance(ticket, RidesTicket):
+            return {"type": "rides", "cost": ticket.cost, "rides": ticket.rides}
+        if isinstance(ticket, UnlimitedTicket):
+            return {
+                "type": "unlimited",
+                "cost": ticket.cost,
+                "duration": ticket.duration,
+            }
+        raise TypeError("Неизвестный тип билета.")
+
+    def __from_dict(self, data: Dict[str, Any]) -> ITicket:
+        if data["type"] == "rides":
+            return self.__factory.create_rides_ticket(
+                float(data["cost"]), int(data["rides"])
+            )
+        if data["type"] == "unlimited":
+            return self.__factory.create_unlimited_ticket(
+                float(data["cost"]), str(data["duration"])
+            )
+        raise ValueError("Неизвестный тип билета в файле.")
+
+    def close(self) -> None:
+        """Explicitly close the JSON file."""
+        if self.__file is not None:
+            self.__file.close()
+            self.__file = None
+
+class StorageLauncher:
+    """Chooses storage mode before the main menu.
+
+    Pattern: Lazy initialization is delegated to JsonTicketStorage: the file
+    is not opened until the first storage operation.
+    """
+
+    def __init__(
+        self,
+        reader: IStringReader,
+        writer: IWriter,
+        factory: ITicketFactory,
+    ) -> None:
+        self.__reader = reader
+        self.__writer = writer
+        self.__factory = factory
+
+    def choose(self) -> TicketStorage:
+        self.__writer.write_line("Режим БД:")
+        self.__writer.write_line("1 - создать новую БД (JSON-файл)")
+        self.__writer.write_line("2 - открыть старую БД (JSON-файл)")
+        self.__writer.write_line("3 - работать без файла")
+
+        while True:
+            choice = self.__reader.read("Ваш выбор: ")
+            if choice == "3":
+                return TicketStorage()
+            if choice in {"1", "2"}:
+                path = self.__reader.read("Имя файла: ").strip()
+                if not path:
+                    self.__writer.write_line("Имя файла не может быть пустым.")
+                    continue
+                return JsonTicketStorage(
+                    path, self.__factory, create_new=(choice == "1")
+                )
+            self.__writer.write_line("Неверный выбор.")
 
 # Ticket builders
 
@@ -562,7 +750,7 @@ class BaseTicketBuilder(ITicketBuilder, ABC):
                 self._writer.write_line(f"Ошибка: {error}")
 
 class RidesTicketBuilder(BaseTicketBuilder):
-    """Interactively builds RidesTicket."""
+    """Interactively builds RidesTicket using Abstract Factory."""
 
     def __init__(
         self,
@@ -571,6 +759,7 @@ class RidesTicketBuilder(BaseTicketBuilder):
         writer: IWriter,
         cost_validator: IValidator,
         rides_validator: IValidator,
+        ticket_factory: ITicketFactory,
     ) -> None:
         """Store the dependencies.
 
@@ -586,6 +775,7 @@ class RidesTicketBuilder(BaseTicketBuilder):
         self.__int_reader = int_reader
         self.__cost_validator = cost_validator
         self.__rides_validator = rides_validator
+        self.__ticket_factory = ticket_factory
 
     def build(self) -> ITicket:
         """Interactively build a rides ticket.
@@ -600,10 +790,10 @@ class RidesTicketBuilder(BaseTicketBuilder):
         rides = self._read_int(
             self.__int_reader, "Введите количество поездок: ", self.__rides_validator
         )
-        return RidesTicket(cost, rides, self.__cost_validator, self.__rides_validator)
+        return self.__ticket_factory.create_rides_ticket(cost, rides)
 
 class UnlimitedTicketBuilder(BaseTicketBuilder):
-    """Interactively builds UnlimitedTicket."""
+    """Interactively builds UnlimitedTicket using Abstract Factory."""
 
     def __init__(
         self,
@@ -612,6 +802,7 @@ class UnlimitedTicketBuilder(BaseTicketBuilder):
         writer: IWriter,
         cost_validator: IValidator,
         duration_validator: IValidator,
+        ticket_factory: ITicketFactory,
     ) -> None:
         """Store the dependencies.
 
@@ -627,6 +818,7 @@ class UnlimitedTicketBuilder(BaseTicketBuilder):
         self.__string_reader = string_reader
         self.__cost_validator = cost_validator
         self.__duration_validator = duration_validator
+        self.__ticket_factory = ticket_factory
 
     def build(self) -> ITicket:
         """Interactively build an unlimited ticket.
@@ -643,44 +835,9 @@ class UnlimitedTicketBuilder(BaseTicketBuilder):
             "Введите срок действия билета: ",
             self.__duration_validator,
         )
-        return UnlimitedTicket(
-            cost, duration, self.__cost_validator, self.__duration_validator
-        )
+        return self.__ticket_factory.create_unlimited_ticket(cost, duration)
 
-# Menu elements
-
-class IMenuPrinter(ABC):
-    """Interface for printing the menu."""
-
-    @abstractmethod
-    def print_menu(self) -> None:
-        """Print the menu.
-
-        :return: None.
-        """
-        ...
-
-class MenuPrinter(IMenuPrinter):
-    """Prints the menu to an IWriter."""
-
-    def __init__(self, writer: IWriter) -> None:
-        """Store the writer.
-
-        :param writer: Sink for menu lines.
-        :return: None.
-        """
-        self.__writer = writer
-
-    def print_menu(self) -> None:
-        """Print the menu lines through the writer.
-
-        :return: None.
-        """
-        self.__writer.write_line("")
-        self.__writer.write_line("Тип билета:")
-        self.__writer.write_line("1 - на фиксированное количество поездок")
-        self.__writer.write_line("2 - безлимитный на ограниченный срок")
-        self.__writer.write_line("-1 - завершить ввод")
+# Commands
 
 class ITicketAdder(ABC):
     """Interface for adding a ticket via a builder."""
@@ -771,72 +928,200 @@ class TicketShower(ITicketShower):
         for ticket in tickets:
             self.__writer.write_line(ticket.accept(self.__visitor))
 
-# Menu (only orchestration)
+class ICommand(ABC):
+    """Command pattern interface.
 
-class TicketMenu:
-    """Orchestrates menu printing, input, adding and showing."""
+    Pattern: Command. Encapsulates a menu action as an object.
+    """
+
+    @abstractmethod
+    def execute(self) -> bool:
+        """Execute the command.
+
+        :return: False if the menu should stop, True otherwise.
+        """
+        ...
+
+class AddTicketCommand(ICommand):
+    """Command that builds and adds a ticket."""
+
+    def __init__(self, adder: ITicketAdder, builder: ITicketBuilder) -> None:
+        self.__adder = adder
+        self.__builder = builder
+
+    def execute(self) -> bool:
+        self.__adder.add(self.__builder)
+        return True
+
+class ShowTicketsCommand(ICommand):
+    """Command that shows filtered tickets."""
+
+    def __init__(self, shower: ITicketShower) -> None:
+        self.__shower = shower
+
+    def execute(self) -> bool:
+        self.__shower.show()
+        return True
+
+class CloseStorageCommand(ICommand):
+    """Command that explicitly closes the JSON file, if it is used."""
+
+    def __init__(self, storage: object, writer: IWriter) -> None:
+        self.__storage = storage
+        self.__writer = writer
+
+    def execute(self) -> bool:
+        close = getattr(self.__storage, "close", None)
+        if callable(close):
+            close()
+            self.__writer.write_line("Файл БД закрыт.")
+        else:
+            self.__writer.write_line("Файл БД не используется.")
+        return True
+
+class ExitCommand(ICommand):
+    """Command that stops the menu."""
+
+    def __init__(self, writer: IWriter) -> None:
+        self.__writer = writer
+
+    def execute(self) -> bool:
+        self.__writer.write_line("Ввод завершён.")
+        return False
+
+class CloneTicketCommand(ICommand):
+    """Command + Prototype: clone a ticket and optionally edit its fields.
+
+    Pattern: Prototype. ITicket.clone() creates a copy; empty input keeps the
+    old field value.
+    """
 
     def __init__(
         self,
-        choice_reader: IStringReader,
+        provider: ITicketProvider,
+        receiver: ITicketReceiver,
+        factory: ITicketFactory,
+        reader: IStringReader,
         writer: IWriter,
-        printer: IMenuPrinter,
-        adder: ITicketAdder,
-        shower: ITicketShower,
-        rides_builder: ITicketBuilder,
-        unlimited_builder: ITicketBuilder,
     ) -> None:
-        """Store the dependencies.
-
-        :param choice_reader: Reader used to get the user's menu choice.
-        :param writer: Sink for status messages.
-        :param printer: Prints the menu.
-        :param adder: Adds tickets built by a given builder.
-        :param shower: Shows the filtered tickets at the end.
-        :param rides_builder: Builder for rides tickets.
-        :param unlimited_builder: Builder for unlimited tickets.
-        :return: None.
-        """
-        self.__choice_reader = choice_reader
+        self.__provider = provider
+        self.__receiver = receiver
+        self.__factory = factory
+        self.__reader = reader
         self.__writer = writer
-        self.__printer = printer
-        self.__adder = adder
-        self.__shower = shower
-        self.__rides_builder = rides_builder
-        self.__unlimited_builder = unlimited_builder
 
-    def run(self) -> None:
-        """Run the input loop and then show the filtered tickets.
+    def _optional(self, prompt: str, old_value: str) -> Optional[str]:
+        value = self.__reader.read(
+            f"{prompt} [{old_value}] (Enter — оставить): "
+        ).strip()
+        return None if value == "" else value
 
-        :return: None.
-        """
-        self.__input_loop()
-        self.__shower.show()
+    def execute(self) -> bool:
+        tickets = self.__provider.get_tickets()
+        if not tickets:
+            self.__writer.write_line("Нет билетов для клонирования.")
+            return True
 
-    def __input_loop(self) -> None:
-        """Run the input loop until the user enters '-1'.
+        formatter = TextTicketFormatter()
+        self.__writer.write_line("Выберите билет:")
+        for index, ticket in enumerate(tickets, 1):
+            self.__writer.write_line(f"{index}. {ticket.accept(formatter)}")
 
-        :return: None.
-        :note: Any unrecognized choice prints an error and asks again.
-        """
-        while True:
-            self.__printer.print_menu()
-            choice = self.__choice_reader.read("Ваш выбор: ")
+        raw_index = self.__reader.read("Номер билета: ").strip()
+        try:
+            old = tickets[int(raw_index) - 1]
+        except (ValueError, IndexError):
+            self.__writer.write_line("Неверный номер билета.")
+            return True
 
-            if choice == "-1":
-                self.__writer.write_line("Ввод завершён.")
-                return
-            if choice == "1":
-                self.__adder.add(self.__rides_builder)
-            elif choice == "2":
-                self.__adder.add(self.__unlimited_builder)
+        cost_raw = self._optional("Стоимость", f"{old.get_cost():.2f}")
+        rides_raw = None
+        duration_raw = None
+
+        if isinstance(old, RidesTicket):
+            rides_raw = self._optional("Количество поездок", str(old.rides))
+        elif isinstance(old, UnlimitedTicket):
+            duration_raw = self._optional("Срок действия", old.duration)
+        else:
+            self.__writer.write_line("Неизвестный тип билета.")
+            return True
+
+        try:
+            if cost_raw is None and rides_raw is None and duration_raw is None:
+                new_ticket = old.clone()
             else:
-                self.__writer.write_line("Неверный тип билета.")
+                cost = old.get_cost() if cost_raw is None else float(cost_raw)
+                if isinstance(old, RidesTicket):
+                    rides = old.rides if rides_raw is None else int(rides_raw)
+                    new_ticket = self.__factory.create_rides_ticket(cost, rides)
+                else:
+                    duration = old.duration if duration_raw is None else duration_raw
+                    new_ticket = self.__factory.create_unlimited_ticket(cost, duration)
+        except ValueError as error:
+            self.__writer.write_line(f"Ошибка: {error}")
+            return True
+
+        self.__receiver.add_ticket(new_ticket)
+        self.__writer.write_line("Клон билета добавлен.")
+        return True
+
+# Menu
+
+class MenuItem:
+    """One menu item: key, title and command."""
+
+    def __init__(self, key: str, title: str, command: ICommand) -> None:
+        self.key = key
+        self.title = title
+        self.command = command
+
+class Menu:
+    """Menu made of any number of items."""
+
+    def __init__(self, items: List[MenuItem], writer: IWriter) -> None:
+        self.__items = list(items)
+        self.__writer = writer
+
+    def run(self, choice_reader: IStringReader) -> None:
+        while True:
+            self.__writer.write_line("")
+            self.__writer.write_line("Меню:")
+            for item in self.__items:
+                self.__writer.write_line(f"{item.key} - {item.title}")
+
+            choice = choice_reader.read("Ваш выбор: ")
+            selected = next((item for item in self.__items if item.key == choice), None)
+
+            if selected is None:
+                self.__writer.write_line("Неверный пункт меню.")
+                continue
+
+            if not selected.command.execute():
+                return
+
+class MenuBuilder:
+    """Builder for Menu.
+
+    Pattern: Builder. Allows constructing a menu from any number of items.
+    """
+
+    def __init__(self, writer: IWriter) -> None:
+        self.__writer = writer
+        self.__items: List[MenuItem] = []
+
+    def add_item(self, key: str, title: str, command: ICommand) -> "MenuBuilder":
+        self.__items.append(MenuItem(key, title, command))
+        return self
+
+    def build(self) -> Menu:
+        return Menu(self.__items, self.__writer)
 
 # Compositional root
 
 class Task:
-    """Compositional root: builds dependencies and runs the menu."""
+    """Compositional root using Abstract Factory, Builder, Command, Prototype
+    and Lazy initialization.
+    """
 
     def __init__(self) -> None:
         """Wire up all components.
@@ -852,32 +1137,80 @@ class Task:
         rides_validator: IValidator = PositiveIntValidator()
         duration_validator: IValidator = DurationValidator()
 
-        storage: TicketStorage = TicketStorage()
+        ticket_factory: ITicketFactory = ValidatedTicketFactory(
+            cost_validator, rides_validator, duration_validator
+        )
+
+        storage: TicketStorage = StorageLauncher(
+            string_reader, writer, ticket_factory
+        ).choose()
+
         ticket_filter: ITicketFilter = CostFilter(300)
         visitor: ITicketVisitor = TextTicketFormatter()
 
         rides_builder: ITicketBuilder = RidesTicketBuilder(
-            float_reader, int_reader, writer, cost_validator, rides_validator
+            float_reader,
+            int_reader,
+            writer,
+            cost_validator,
+            rides_validator,
+            ticket_factory,
         )
         unlimited_builder: ITicketBuilder = UnlimitedTicketBuilder(
-            float_reader, string_reader, writer, cost_validator, duration_validator
+            float_reader,
+            string_reader,
+            writer,
+            cost_validator,
+            duration_validator,
+            ticket_factory,
         )
 
-        printer: IMenuPrinter = MenuPrinter(writer)
         adder: ITicketAdder = TicketAdder(storage, writer)
         shower: ITicketShower = TicketShower(storage, ticket_filter, visitor, writer)
 
-        self.__menu = TicketMenu(
-            string_reader, writer, printer, adder, shower,
-            rides_builder, unlimited_builder,
+        menu_builder = MenuBuilder(writer)
+        menu_builder.add_item(
+            "1",
+            "добавить билет на фиксированное количество поездок",
+            AddTicketCommand(adder, rides_builder),
         )
+        menu_builder.add_item(
+            "2",
+            "добавить безлимитный билет",
+            AddTicketCommand(adder, unlimited_builder),
+        )
+        menu_builder.add_item(
+            "3",
+            "показать билеты дешевле 300 руб.",
+            ShowTicketsCommand(shower),
+        )
+        menu_builder.add_item(
+            "4",
+            "клонировать билет",
+            CloneTicketCommand(
+                storage, storage, ticket_factory, string_reader, writer
+            ),
+        )
+        menu_builder.add_item(
+            "5",
+            "закрыть файл БД",
+            CloseStorageCommand(storage, writer),
+        )
+        menu_builder.add_item(
+            "-1",
+            "завершить",
+            ExitCommand(writer),
+        )
+
+        self.__menu = menu_builder.build()
+        self.__choice_reader = string_reader
 
     def run(self) -> None:
         """Run the menu.
 
         :return: None.
         """
-        self.__menu.run()
+        self.__menu.run(self.__choice_reader)
 
 if __name__ == "__main__":
     Task().run()
