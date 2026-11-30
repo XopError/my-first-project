@@ -3,9 +3,12 @@
 # Option 7
 
 from abc import ABC, abstractmethod
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Union
 import copy
 import json
+import sys
+import datetime
+from rich.console import Console
 
 # Input / Output interfaces
 
@@ -54,13 +57,68 @@ class IWriter(ABC):
     """Narrow writing interface."""
 
     @abstractmethod
-    def write_line(self, message: str) -> None:
-        """Write a single line of text.
+    def write_line(self, message: str, color_name: str = "") -> None:
+        """Write a single line of text, optionally with a background color.
 
         :param message: Text to write.
+        :param color_name: Background color name (e.g., 'red', 'green').
         :return: None.
         """
         ...
+
+class IOutputImplementor(ABC):
+    """Output implementation interface (Bridge pattern)."""
+
+    @abstractmethod
+    def print_line(self, text: str, color_name: str = "") -> None:
+        ...
+
+class BWConsoleOutput(IOutputImplementor):
+    """Black and white console output."""
+
+    def print_line(self, text: str, color_name: str = "") -> None:
+        print(text)
+
+class ColorConsoleOutput(IOutputImplementor):
+    """Colored console output using the rich library."""
+
+    def __init__(self):
+        self.console = Console()
+
+    def print_line(self, text: str, color_name: str = "") -> None:
+        if color_name:
+            self.console.print(text, style=f"стиль {color_name}")
+        else:
+            self.console.print(text)
+
+class WriterAdapter(IWriter):
+    """Adapter that bridges IOutputImplementor to the IWriter interface (Adapter Pattern)."""
+
+    def __init__(self, implementor: IOutputImplementor):
+        self.__implementor = implementor
+
+    def write_line(self, message: str, color_name: str = "") -> None:
+        self.__implementor.print_line(message, color_name)
+
+class Color:
+    """Flyweight object representing a color (Flyweight Pattern)."""
+
+    def __init__(self, name: str):
+        self.name = name
+
+class ColorFactory:
+    """Flyweight factory that caches and reuses Color objects."""
+
+    _colors: Dict[str, Color] = {}
+    _allowed = {"red", "green", "blue", "yellow", "magenta", "cyan", "white"}
+
+    @classmethod
+    def get_color(cls, name: str) -> Optional[Color]:
+        if name not in cls._allowed:
+            return None
+        if name not in cls._colors:
+            cls._colors[name] = Color(name)
+        return cls._colors[name]
 
 class IValidator(ABC):
     """Narrow validating interface for one value."""
@@ -111,6 +169,8 @@ class ICostSource(ABC):
 
 class ITicket(ICostSource):
     """Narrow ticket interface: cost plus visitor acceptance and cloning."""
+
+    color: Optional['Color']    # Добавлено для поддержки паттерна Приспособленец (Flyweight)
 
     @abstractmethod
     def accept(self, visitor: ITicketVisitor) -> str:
@@ -197,7 +257,7 @@ class ITicketFactory(ABC):
         """Create an unlimited ticket with a duration."""
         ...
 
-# Readers and Writer
+# Readers
 
 class ConsoleStringReader(IStringReader):
     """Reads a string from the console."""
@@ -244,17 +304,6 @@ class ConsoleFloatReader(IFloatReader):
                 return float(raw)
             except ValueError:
                 print("Ошибка: введите вещественное число.")
-
-class ConsoleWriter(IWriter):
-    """Writes messages to the console."""
-
-    def write_line(self, message: str) -> None:
-        """Print a single line to stdout.
-
-        :param message: Text to print.
-        :return: None.
-        """
-        print(message)
 
 # Validators
 
@@ -328,6 +377,7 @@ class BaseTicket(ITicket, ABC):
         """
         cost_validator.validate(cost)
         self.__cost = float(cost)
+        self.color: Optional[Color] = None  # Для Flyweight паттерна
 
     def get_cost(self) -> float:
         """Return the ticket cost.
@@ -430,6 +480,58 @@ class UnlimitedTicket(BaseTicket):
         """
         return visitor.visit_unlimited(self)
 
+class TicketGroup(ITicket):
+    """Composite pattern: A folder that can contain tickets and other folders (Composite Pattern)."""
+
+    def __init__(self, name: str, color: Optional[Color] = None):
+        self.name = name
+        self.children: List[ITicket] = []
+        self.color = color
+
+    def add(self, ticket: ITicket) -> None:
+        """Add a child entity to the group."""
+        self.children.append(ticket)
+
+    def remove(self, ticket: ITicket) -> None:
+        """Remove a child entity from the group."""
+        self.children.remove(ticket)
+
+    def get_cost(self) -> float:
+        """Return the total cost of all children."""
+        return sum(t.get_cost() for t in self.children)
+
+    def accept(self, visitor: ITicketVisitor) -> str:
+        """Format the group and its children."""
+        prefix = f"[{self.color.name.upper()}] " if self.color else ""
+        res = [f"{prefix} Группа: {self.name}"]
+        for c in self.children:
+            # Вывод дочерних элементов с отступом
+            res.append("  " + c.accept(visitor).replace('\n', '\n  '))
+        return "\n".join(res)
+
+    def clone(self) -> ITicket:
+        """Deep clone the group and all its children."""
+        new_group = TicketGroup(self.name, self.color)
+        new_group.children = [c.clone() for c in self.children]
+        return new_group
+
+class ProtectedTicketProxy(ITicket):
+    """Proxy pattern: Protects an entity from modification and deletion."""
+
+    def __init__(self, ticket: ITicket):
+        self._ticket = ticket
+        self.color = getattr(ticket, 'color', None)
+
+    def get_cost(self) -> float:
+        return self._ticket.get_cost()
+
+    def accept(self, visitor: ITicketVisitor) -> str:
+        return "[PROTECTED] " + self._ticket.accept(visitor)
+
+    def clone(self) -> ITicket:
+        """Block modification (cloning is used for editing)."""
+        raise PermissionError("Невозможно изменить защищенный [PROTECTED] объект.")
+
 class ValidatedTicketFactory(ITicketFactory):
     """Concrete Abstract Factory creating validated tickets.
 
@@ -526,6 +628,14 @@ class TicketStorage(ITicketReceiver, ITicketProvider):
         """
         return list(self.__tickets)
 
+    def remove_ticket(self, index: int) -> None:
+        """Remove a ticket by index, preventing deletion of protected entities."""
+        if 0 <= index < len(self.__tickets):
+            ticket = self.__tickets[index]
+            if isinstance(ticket, ProtectedTicketProxy):
+                raise PermissionError("Невозможно удалить защищенный [PROTECTED] объект.")
+            self.__tickets.pop(index)
+
 class CostFilter(ITicketFilter):
     """Keeps tickets cheaper than a given limit."""
 
@@ -603,6 +713,15 @@ class JsonTicketStorage(TicketStorage):
         self.__tickets.append(ticket)
         self.__save()
 
+    def remove_ticket(self, index: int) -> None:
+        self._ensure_loaded()
+        if 0 <= index < len(self.__tickets):
+            ticket = self.__tickets[index]
+            if isinstance(ticket, ProtectedTicketProxy):
+                raise PermissionError("Невозможно удалить защищенный [PROTECTED] объект.")
+            self.__tickets.pop(index)
+            self.__save()
+
     def get_tickets(self) -> List[ITicket]:
         self._ensure_loaded()
         return list(self.__tickets)
@@ -647,6 +766,44 @@ class JsonTicketStorage(TicketStorage):
         if self.__file is not None:
             self.__file.close()
             self.__file = None
+
+class LoggingStorageDecorator(ITicketReceiver, ITicketProvider):
+    """Decorator that adds logging to storage operations (Decorator Pattern)."""
+
+    def __init__(self, storage: Any, log_file: str, is_json: bool = False):
+        self.__storage = storage
+        self.__log_file = log_file
+        self.__is_json = is_json
+
+    def __log(self, action: str, details: str = "") -> None:
+        entry = {
+            "time": datetime.datetime.now().isoformat(),
+            "action": action,
+            "details": details
+        }
+        with open(self.__log_file, "a", encoding="utf-8") as f:
+            if self.__is_json:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            else:
+                f.write(f"[{entry['time']}] {action} {details}\n")
+
+    def add_ticket(self, ticket: ITicket) -> None:
+        self.__log("ADD_TICKET", f"cost={ticket.get_cost()}")
+        self.__storage.add_ticket(ticket)
+
+    def get_tickets(self) -> List[ITicket]:
+        self.__log("GET_TICKETS")
+        return self.__storage.get_tickets()
+
+    def remove_ticket(self, index: int) -> None:
+        self.__log("REMOVE_TICKET", f"index={index}")
+        if hasattr(self.__storage, "remove_ticket"):
+            self.__storage.remove_ticket(index)
+
+    def close(self) -> None:
+        self.__log("CLOSE_STORAGE")
+        if hasattr(self.__storage, "close"):
+            self.__storage.close()
 
 class StorageLauncher:
     """Chooses storage mode before the main menu.
@@ -926,7 +1083,10 @@ class TicketShower(ITicketShower):
             self.__writer.write_line("Нет подходящих билетов.")
             return
         for ticket in tickets:
-            self.__writer.write_line(ticket.accept(self.__visitor))
+            text = ticket.accept(self.__visitor)
+            color = getattr(ticket, 'color', None)
+            color_name = color.name if color else ""
+            self.__writer.write_line(text, color_name)
 
 class ICommand(ABC):
     """Command pattern interface.
@@ -1025,38 +1185,51 @@ class CloneTicketCommand(ICommand):
         formatter = TextTicketFormatter()
         self.__writer.write_line("Выберите билет:")
         for index, ticket in enumerate(tickets, 1):
-            self.__writer.write_line(f"{index}. {ticket.accept(formatter)}")
+            color = getattr(ticket, 'color', None)
+            color_name = color.name if color else ""
+            self.__writer.write_line(f"{index}. {ticket.accept(formatter)}", color_name)
 
         raw_index = self.__reader.read("Номер билета: ").strip()
         try:
-            old = tickets[int(raw_index) - 1]
+            selected = tickets[int(raw_index) - 1]
         except (ValueError, IndexError):
             self.__writer.write_line("Неверный номер билета.")
             return True
 
-        cost_raw = self._optional("Стоимость", f"{old.get_cost():.2f}")
+        # Проверка защиты Proxy должна быть до проверки типов
+        if isinstance(selected, ProtectedTicketProxy):
+            self.__writer.write_line("Ошибка: Невозможно клонировать/изменить защищенный [PROTECTED] объект.")
+            return True
+
+        cost_raw = self._optional("Стоимость", f"{selected.get_cost():.2f}")
         rides_raw = None
         duration_raw = None
 
-        if isinstance(old, RidesTicket):
-            rides_raw = self._optional("Количество поездок", str(old.rides))
-        elif isinstance(old, UnlimitedTicket):
-            duration_raw = self._optional("Срок действия", old.duration)
+        # Сужение типа сработает корректно, так как selected больше не переопределяется
+        if isinstance(selected, RidesTicket):
+            rides_raw = self._optional("Количество поездок", str(selected.rides))
+        elif isinstance(selected, UnlimitedTicket):
+            duration_raw = self._optional("Срок действия", selected.duration)
         else:
             self.__writer.write_line("Неизвестный тип билета.")
             return True
 
         try:
             if cost_raw is None and rides_raw is None and duration_raw is None:
-                new_ticket = old.clone()
+                new_ticket = selected.clone()
             else:
-                cost = old.get_cost() if cost_raw is None else float(cost_raw)
-                if isinstance(old, RidesTicket):
-                    rides = old.rides if rides_raw is None else int(rides_raw)
+                cost = selected.get_cost() if cost_raw is None else float(cost_raw)
+                if isinstance(selected, RidesTicket):
+                    rides = selected.rides if rides_raw is None else int(rides_raw)
                     new_ticket = self.__factory.create_rides_ticket(cost, rides)
                 else:
-                    duration = old.duration if duration_raw is None else duration_raw
+                    duration = selected.duration if duration_raw is None else duration_raw
                     new_ticket = self.__factory.create_unlimited_ticket(cost, duration)
+
+                # Сохраняем цвет фона при клонировании
+                if hasattr(new_ticket, 'color') and hasattr(selected, 'color'):
+                    new_ticket.color = selected.color
+
         except ValueError as error:
             self.__writer.write_line(f"Ошибка: {error}")
             return True
@@ -1118,17 +1291,75 @@ class MenuBuilder:
 
 # Compositional root
 
+class TicketSystemFacade:
+    """Facade that encapsulates all system business logic except I/O (Facade Pattern)."""
+
+    def __init__(self, storage: Any, factory: ITicketFactory, writer: IWriter):
+        self._storage = storage
+        self._factory = factory
+        self._writer = writer
+        self._active_color: Optional[Color] = None
+
+    def set_active_color(self, color_name: str) -> None:
+        color = ColorFactory.get_color(color_name)
+        if color:
+            self._active_color = color
+            self._writer.write_line(f"Цвет фона изменен на {color_name}.", color_name)
+        else:
+            self._writer.write_line(f"Ошибка: Цвет {color_name} не поддерживается.")
+
+    def add_rides_ticket(self, cost: float, rides: int) -> None:
+        t = self._factory.create_rides_ticket(cost, rides)
+        setattr(t, 'color', self._active_color)  # Использование setattr для безопасного назначения
+        self._storage.add_ticket(t)
+
+    def add_unlimited_ticket(self, cost: float, duration: str) -> None:
+        t = self._factory.create_unlimited_ticket(cost, duration)
+        setattr(t, 'color', self._active_color)  # Использование setattr для безопасного назначения
+        self._storage.add_ticket(t)
+
+    def create_group(self, name: str) -> None:
+        group = TicketGroup(name, self._active_color)
+        self._storage.add_ticket(group)
+
+    def add_to_group(self, group_idx: int, item_idx: int) -> None:
+        items = self._storage.get_tickets()
+        if 0 <= group_idx < len(items) and 0 <= item_idx < len(items):
+            group = items[group_idx]
+            item = items[item_idx]
+            if isinstance(group, TicketGroup) and group != item:
+                if isinstance(item, ProtectedTicketProxy):
+                    raise PermissionError("Не удается переместить защищенный [PROTECTED] объект.")
+                if item in items:
+                    items.remove(item)
+                group.add(item)
+
+    def protect_entity(self, index: int) -> None:
+        items = self._storage.get_tickets()
+        if 0 <= index < len(items) and not isinstance(items[index], ProtectedTicketProxy):
+            protected = ProtectedTicketProxy(items[index])
+            if hasattr(self._storage, "remove_ticket"):
+                # Временно обойти защиту для замены оригинального
+                original = items[index]
+                self._storage.remove_ticket(index)
+                self._storage.add_ticket(protected)
+
+    def remove_entity(self, index: int) -> None:
+        if hasattr(self._storage, "remove_ticket"):
+            self._storage.remove_ticket(index)
+
+    def get_all(self) -> List[ITicket]:
+        return self._storage.get_tickets()
+
 class Task:
-    """Compositional root using Abstract Factory, Builder, Command, Prototype
-    and Lazy initialization.
-    """
+    """Compositional root using Abstract Factory, Builder, Command, Prototype, and Structural patterns."""
 
     def __init__(self) -> None:
-        """Wire up all components.
+        # 1. Bridge + Adapter паттерн (CLI парсинг)
+        is_colored = "--colored" in sys.argv
+        implementor: IOutputImplementor = ColorConsoleOutput() if is_colored else BWConsoleOutput()
+        writer: IWriter = WriterAdapter(implementor)
 
-        :return: None.
-        """
-        writer: IWriter = ConsoleWriter()
         string_reader: IStringReader = ConsoleStringReader()
         int_reader: IIntReader = ConsoleIntReader()
         float_reader: IFloatReader = ConsoleFloatReader()
@@ -1141,32 +1372,93 @@ class Task:
             cost_validator, rides_validator, duration_validator
         )
 
-        storage: TicketStorage = StorageLauncher(
-            string_reader, writer, ticket_factory
-        ).choose()
+        storage: Any = StorageLauncher(string_reader, writer, ticket_factory).choose()
+
+        # 2. Decorator паттерн (логирование)
+        if "--log" in sys.argv:
+            idx = sys.argv.index("--log") + 1
+            if idx < len(sys.argv):
+                storage = LoggingStorageDecorator(storage, sys.argv[idx], is_json=False)
+
+        if "--log-json" in sys.argv:
+            idx = sys.argv.index("--log-json") + 1
+            if idx < len(sys.argv):
+                storage = LoggingStorageDecorator(storage, sys.argv[idx], is_json=True)
+
+        # 3. Facade паттерн
+        facade = TicketSystemFacade(storage, ticket_factory, writer)
 
         ticket_filter: ITicketFilter = CostFilter(300)
         visitor: ITicketVisitor = TextTicketFormatter()
 
         rides_builder: ITicketBuilder = RidesTicketBuilder(
-            float_reader,
-            int_reader,
-            writer,
-            cost_validator,
-            rides_validator,
-            ticket_factory,
+            float_reader, int_reader, writer, cost_validator, rides_validator, ticket_factory
         )
         unlimited_builder: ITicketBuilder = UnlimitedTicketBuilder(
-            float_reader,
-            string_reader,
-            writer,
-            cost_validator,
-            duration_validator,
-            ticket_factory,
+            float_reader, string_reader, writer, cost_validator, duration_validator, ticket_factory
         )
 
         adder: ITicketAdder = TicketAdder(storage, writer)
         shower: ITicketShower = TicketShower(storage, ticket_filter, visitor, writer)
+
+        # Новые команды для структурных паттернов
+        class CreateGroupCommand(ICommand):
+            def __init__(self, facade: TicketSystemFacade, reader: IStringReader, writer: IWriter):
+                self.facade, self.reader, self.writer = facade, reader, writer
+            def execute(self) -> bool:
+                name = self.reader.read("Group name: ")
+                if name:
+                    self.facade.create_group(name)
+                    self.writer.write_line("Group created.")
+                return True
+
+        class AddToGroupCommand(ICommand):
+            def __init__(self, facade: TicketSystemFacade, reader: IStringReader, writer: IWriter):
+                self.facade, self.reader, self.writer = facade, reader, writer
+            def execute(self) -> bool:
+                items = self.facade.get_all()
+                for i, t in enumerate(items, 1):
+                    self.writer.write_line(f"{i}. {t.accept(TextTicketFormatter())}")
+                try:
+                    g_idx = int(self.reader.read("Group number: ")) - 1
+                    t_idx = int(self.reader.read("Ticket number to add: ")) - 1
+                    self.facade.add_to_group(g_idx, t_idx)
+                    self.writer.write_line("Added to group.")
+                except Exception as e:
+                    self.writer.write_line(f"Error: {e}")
+                return True
+
+        class SetColorCommand(ICommand):
+            def __init__(self, facade: TicketSystemFacade, reader: IStringReader):
+                self.facade, self.reader = facade, reader
+            def execute(self) -> bool:
+                color = self.reader.read("Color (red, green, blue, yellow, magenta, cyan, white): ")
+                self.facade.set_active_color(color)
+                return True
+
+        class ProtectCommand(ICommand):
+            def __init__(self, facade: TicketSystemFacade, reader: IStringReader, writer: IWriter):
+                self.facade, self.reader, self.writer = facade, reader, writer
+            def execute(self) -> bool:
+                try:
+                    idx = int(self.reader.read("Entity number to protect: ")) - 1
+                    self.facade.protect_entity(idx)
+                    self.writer.write_line("Entity protected.")
+                except Exception as e:
+                    self.writer.write_line(f"Error: {e}")
+                return True
+
+        class RemoveEntityCommand(ICommand):
+            def __init__(self, facade: TicketSystemFacade, reader: IStringReader, writer: IWriter):
+                self.facade, self.reader, self.writer = facade, reader, writer
+            def execute(self) -> bool:
+                try:
+                    idx = int(self.reader.read("Entity number to delete: ")) - 1
+                    self.facade.remove_entity(idx)
+                    self.writer.write_line("Entity deleted.")
+                except Exception as e:
+                    self.writer.write_line(f"Error: {e}")
+                return True
 
         menu_builder = MenuBuilder(writer)
         menu_builder.add_item(
@@ -1196,11 +1488,14 @@ class Task:
             "закрыть файл БД",
             CloseStorageCommand(storage, writer),
         )
-        menu_builder.add_item(
-            "-1",
-            "завершить",
-            ExitCommand(writer),
-        )
+
+        menu_builder.add_item("6", "создать новую группу (папку)", CreateGroupCommand(facade, string_reader, writer))
+        menu_builder.add_item("7", "добавить билет в группу", AddToGroupCommand(facade, string_reader, writer))
+        menu_builder.add_item("8", "установить цвет фона для новых объектов", SetColorCommand(facade, string_reader))
+        menu_builder.add_item("9", "защитить сущность (Proxy)", ProtectCommand(facade, string_reader, writer))
+        menu_builder.add_item("10", "удалить сущность", RemoveEntityCommand(facade, string_reader, writer))
+
+        menu_builder.add_item( "-1", "завершить", ExitCommand(writer))
 
         self.__menu = menu_builder.build()
         self.__choice_reader = string_reader
